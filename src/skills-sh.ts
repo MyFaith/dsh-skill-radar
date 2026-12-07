@@ -30,13 +30,26 @@ export async function searchSkillsSh(
   const timer = setTimeout(() => controller.abort(), 12_000)
 
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        accept: 'application/json',
-        'user-agent': 'dsh-skill-radar/0.1.0',
-      },
-    })
+    let res: Response
+    try {
+      res = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          accept: 'application/json',
+          'user-agent': 'dsh-skill-radar/0.1.0',
+        },
+      })
+    } catch (err) {
+      const cause = err instanceof Error ? (err.cause as { code?: string; message?: string } | undefined) : undefined
+      const code = cause?.code
+      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+        throw new Error(`无法解析 skills.sh 域名（${code}），请检查网络连接或代理设置`)
+      }
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('请求 skills.sh 超时，请稍后重试')
+      }
+      throw new Error(cause?.message || (err instanceof Error ? err.message : String(err)))
+    }
     if (!res.ok) {
       throw new Error(`skills.sh returned HTTP ${res.status}`)
     }

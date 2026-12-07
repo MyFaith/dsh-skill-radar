@@ -1,6 +1,7 @@
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import { mkdir, readdir, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
+import { parseSkillFrontmatter } from './frontmatter.ts'
 import type { LocalSkillItem, TrackedSkillRecord } from './protocol.ts'
 import type { RadarStore } from './store.ts'
 
@@ -8,16 +9,10 @@ const DISABLED_DIR_NAME = '.disabled'
 const TRASH_DIR_NAME = '.trash'
 
 function parseSkillMarkdown(content: string, fallbackName: string): { name: string; description: string } {
-  const fm = content.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/)
-  if (!fm) {
-    return { name: fallbackName, description: '' }
-  }
-  const block = fm[1]
-  const nameMatch = block.match(/^name:\s*['"]?([^\r\n'"]+)['"]?\s*$/m)
-  const descMatch = block.match(/^description:\s*['"]?([^\r\n'"]+)['"]?\s*$/m)
+  const parsed = parseSkillFrontmatter(content)
   return {
-    name: nameMatch?.[1]?.trim() || fallbackName,
-    description: descMatch?.[1]?.trim() || '',
+    name: parsed.name || fallbackName,
+    description: parsed.description,
   }
 }
 

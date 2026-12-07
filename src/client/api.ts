@@ -40,6 +40,12 @@ export class SkillRadarApi {
     return requestJson<{ skills: LocalSkillItem[]; skillsDir: string }>(`${API_ROOT}/skills`)
   }
 
+  getSkillDoc(name: string, file = 'SKILL.md'): Promise<{ name: string; file?: string; content: string; path?: string }> {
+    return requestJson<{ name: string; file?: string; content: string; path?: string }>(
+      `${API_ROOT}/skill-doc?name=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}`,
+    )
+  }
+
   searchSkillsSh(query: string, limit = 24): Promise<{ query: string; skills: RemoteSkillItem[] }> {
     const q = encodeURIComponent(query.trim() || 'skill')
     return requestJson<{ query: string; skills: RemoteSkillItem[] }>(`${API_ROOT}/search?q=${q}&limit=${limit}`)
@@ -49,6 +55,23 @@ export class SkillRadarApi {
     return requestJson<{ ok: boolean }>(`${API_ROOT}/install`, {
       method: 'POST',
       body: JSON.stringify({ source, skillId, installs }),
+    })
+  }
+
+  inspectRepoSkills(source: string): Promise<{
+    source: string
+    skills: Array<{ skillId: string; description: string; repoSubpath: string; content: string; installed: boolean }>
+  }> {
+    return requestJson(`${API_ROOT}/inspect-repo`, {
+      method: 'POST',
+      body: JSON.stringify({ source }),
+    })
+  }
+
+  installRepoSkills(source: string, skillIds?: string[]): Promise<{ ok: boolean; count: number; installed: string[] }> {
+    return requestJson<{ ok: boolean; count: number; installed: string[] }>(`${API_ROOT}/install-repo`, {
+      method: 'POST',
+      body: JSON.stringify({ source, skillIds }),
     })
   }
 

@@ -54,6 +54,14 @@ export function apply(ctx: Context, config: Config): void {
           return []
         }
       },
+      getRegistrySkillContent: async (skillName) => {
+        try {
+          const def = await host.get('skills')?.get(skillName)
+          return def?.content
+        } catch {
+          return undefined
+        }
+      },
       invalidateSkills: () => {
         try {
           const skillsSvc = host.get('skills') as unknown as { invalidate?: () => void } | undefined

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LocalSkillItem, RadarStatus, RemoteSkillItem } from '../protocol.ts'
 import type { SkillRadarApi } from './api.ts'
+import { MarkdownView } from './MarkdownView.tsx'
 
 export interface SkillRadarPanelProps {
   api: SkillRadarApi
@@ -136,6 +137,20 @@ function SegmentedControl<T extends string>({
   )
 }
 
+function IconDoc14() {
+  return (
+    <svg width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M4 2.5h5.2L12.5 5.8V13a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path d='M9 2.5V6h3.5M5.5 8.5h5M5.5 11h3.5' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
+    </svg>
+  )
+}
+
 function formatInstalls(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
   if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`
@@ -183,7 +198,7 @@ const s = {
     minHeight: 0,
     overflowY: 'auto' as const,
     paddingBottom: 14,
-    paddingRight: 2,
+    paddingRight: 6,
   },
   header: {
     display: 'flex',
@@ -431,6 +446,27 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [installProgress, setInstallProgress] = useState<{ id: string; percent: number; stage: string } | null>(null)
+  const [installModal, setInstallModal] = useState<{
+    item: RemoteSkillItem
+    loading: boolean
+    error?: string
+    skills: Array<{ skillId: string; description: string; repoSubpath: string; content: string; installed: boolean }>
+    selected: Set<string>
+  } | null>(null)
+  const [docModal, setDocModal] = useState<{
+    skillName?: string
+    currentFile?: string
+    title: string
+    subtitle?: string
+    loading: boolean
+    content: string
+    error?: string
+    copied?: boolean
+    raw?: boolean
+    repoSource?: string
+    repoSubpath?: string
+    history?: Array<{ title: string; subtitle?: string; content: string; file?: string }>
+  } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null)
 
@@ -478,6 +514,70 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
     setRemoteSort('default')
     setNotice(null)
   }, [setHasSearched, setRemoteQuery, setRemoteSkills, setRemoteSort])
+
+  const handleOpenLocalDoc = async (item: LocalSkillItem, relFile = 'SKILL.md', pushHistory = false) => {
+    const prevSnapshot =
+      pushHistory && docModal && !docModal.loading && !docModal.error
+        ? [
+            ...(docModal.history ?? []),
+            {
+              title: docModal.title,
+              subtitle: docModal.subtitle,
+              content: docModal.content,
+              file: docModal.currentFile,
+            },
+          ]
+        : []
+
+    setDocModal({
+      skillName: item.name,
+      currentFile: relFile,
+      title: `${item.name} · ${relFile}`,
+      subtitle: item.path,
+      loading: true,
+      content: '',
+      history: prevSnapshot,
+    })
+    try {
+      const res = await api.getSkillDoc(item.name, relFile)
+      setDocModal((prev) => ({
+        skillName: item.name,
+        currentFile: relFile,
+        title: `${item.name} · ${relFile}`,
+        subtitle: res.path || item.path,
+        loading: false,
+        content: res.content,
+        history: prev?.history ?? prevSnapshot,
+      }))
+    } catch (err) {
+      setDocModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              loading: false,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          : null,
+      )
+    }
+  }
+
+  const handleOpenPreviewDoc = (
+    skillId: string,
+    content: string,
+    subtitle?: string,
+    repoSource?: string,
+    repoSubpath?: string,
+  ) => {
+    setDocModal({
+      title: `${skillId} · SKILL.md`,
+      subtitle,
+      loading: false,
+      content,
+      repoSource,
+      repoSubpath,
+    })
+  }
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true)
@@ -531,19 +631,65 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
     }
   }
 
-  const handleInstall = async (item: RemoteSkillItem) => {
+  const openInstallModal = async (item: RemoteSkillItem) => {
+    setNotice(null)
+    setInstallModal({
+      item,
+      loading: true,
+      skills: [],
+      selected: new Set([item.skillId]),
+    })
+    try {
+      const res = await api.inspectRepoSkills(item.source)
+      const sorted = [...res.skills].sort((a, b) => {
+        if (a.skillId === item.skillId) return -1
+        if (b.skillId === item.skillId) return 1
+        return a.skillId.localeCompare(b.skillId)
+      })
+      const defaultSelected = new Set<string>()
+      if (sorted.some((sItem) => sItem.skillId === item.skillId)) {
+        defaultSelected.add(item.skillId)
+      } else if (sorted.length > 0) {
+        defaultSelected.add(sorted[0].skillId)
+      }
+      setInstallModal({
+        item,
+        loading: false,
+        skills: sorted,
+        selected: defaultSelected,
+      })
+    } catch (err) {
+      setInstallModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              loading: false,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          : null,
+      )
+    }
+  }
+
+  const handleConfirmInstallModal = async () => {
+    if (!installModal) return
+    const { item, selected } = installModal
+    const skillIds = Array.from(selected)
+    if (skillIds.length === 0) return
+
     setBusyKey(`install:${item.id}`)
     setNotice(null)
+    setInstallModal(null)
     setInstallProgress({ id: item.id, percent: 15, stage: '正在连接远程仓库…' })
 
     const timer = setInterval(() => {
       setInstallProgress((prev) => {
         if (!prev || prev.id !== item.id) return prev
         if (prev.percent < 45) {
-          return { ...prev, percent: prev.percent + 10, stage: '正在克隆技能仓库…' }
+          return { ...prev, percent: prev.percent + 10, stage: '正在克隆仓库…' }
         }
         if (prev.percent < 78) {
-          return { ...prev, percent: prev.percent + 7, stage: '正在提取 SKILL.md 与资源…' }
+          return { ...prev, percent: prev.percent + 7, stage: `正在提取所选 ${skillIds.length} 个 Skill…` }
         }
         if (prev.percent < 92) {
           return { ...prev, percent: prev.percent + 3, stage: '正在写入 ~/.dsh/skills…' }
@@ -553,15 +699,21 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
     }, 450)
 
     try {
-      await api.installSkill(item.source, item.skillId, item.installs)
+      const res = await api.installRepoSkills(item.source, skillIds)
       clearInterval(timer)
       setInstallProgress({ id: item.id, percent: 100, stage: '安装完成' })
       await refreshLocal()
       await runSearch(remoteQuery)
-      setNotice({ type: 'info', text: `已安装 ${item.skillId} 到 ~/.dsh/skills` })
+      setNotice({
+        type: 'info',
+        text: `已安装 ${res.count} 个 Skill：${res.installed.join('、')}`,
+      })
     } catch (err) {
       clearInterval(timer)
-      setNotice({ type: 'error', text: `安装失败: ${err instanceof Error ? err.message : String(err)}` })
+      setNotice({
+        type: 'error',
+        text: `安装失败: ${err instanceof Error ? err.message : String(err)}`,
+      })
     } finally {
       clearInterval(timer)
       setInstallProgress(null)
@@ -694,7 +846,18 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
           {item.updateAvailable && <span style={s.badge('amber')}>有更新</span>}
         </div>
         {item.description && (
-          <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)', lineHeight: 1.45 }}>
+          <div
+            title={item.description}
+            style={{
+              fontSize: 12,
+              color: 'var(--dsw-alias-label-secondary, #6b7280)',
+              lineHeight: 1.45,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
             {item.description}
           </div>
         )}
@@ -703,32 +866,46 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
           {item.tracked?.commitSha ? ` · 版本 ${item.tracked.commitSha.slice(0, 7)}` : ''}
         </div>
       </div>
-      {(item.updateAvailable || !item.readonly) && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'wrap' }}>
-          {item.updateAvailable && (
-            <button
-              type='button'
-              data-variant={'warning'}
-              style={s.btn('warning', busyKey === `update:${item.name}`)}
-              disabled={busyKey === `update:${item.name}`}
-              onClick={() => void handleUpdateOne(item.name)}
-            >
-              {busyKey === `update:${item.name}` ? '更新中…' : '更新'}
-            </button>
-          )}
-          {!item.readonly && (
-            <button
-              type='button'
-              data-variant={'danger'}
-              style={s.btn('danger', busyKey === `delete:${item.name}`)}
-              disabled={busyKey === `delete:${item.name}`}
-              onClick={() => void handleDelete(item.name)}
-            >
-              {confirmDelete === item.name ? '确认删除?' : '删除'}
-            </button>
-          )}
-        </div>
-      )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+        <button
+          type='button'
+          title='查看 SKILL.md'
+          aria-label={`查看 ${item.name} 的 SKILL.md`}
+          data-variant={'secondary'}
+          style={{
+            ...s.btn('secondary', false),
+            padding: '6px 8px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          onClick={() => void handleOpenLocalDoc(item)}
+        >
+          <IconDoc14 />
+        </button>
+        {item.updateAvailable && (
+          <button
+            type='button'
+            data-variant={'warning'}
+            style={s.btn('warning', busyKey === `update:${item.name}`)}
+            disabled={busyKey === `update:${item.name}`}
+            onClick={() => void handleUpdateOne(item.name)}
+          >
+            {busyKey === `update:${item.name}` ? '更新中…' : '更新'}
+          </button>
+        )}
+        {!item.readonly && (
+          <button
+            type='button'
+            data-variant={'danger'}
+            style={s.btn('danger', busyKey === `delete:${item.name}`)}
+            disabled={busyKey === `delete:${item.name}`}
+            onClick={() => void handleDelete(item.name)}
+          >
+            {confirmDelete === item.name ? '确认删除?' : '删除'}
+          </button>
+        )}
+      </div>
     </div>
   )
 
@@ -761,6 +938,19 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
         }
         .dsh-radar-root button:not(:disabled):active {
           transform: scale(0.98);
+        }
+        .dsh-radar-scroll::-webkit-scrollbar {
+          width: 6px;
+        }
+        .dsh-radar-scroll::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .dsh-radar-scroll::-webkit-scrollbar-thumb {
+          background-color: color-mix(in srgb, var(--dsw-alias-label-secondary, #888) 35%, transparent);
+          border-radius: 999px;
+        }
+        .dsh-radar-scroll::-webkit-scrollbar-thumb:hover {
+          background-color: color-mix(in srgb, var(--dsw-alias-label-secondary, #888) 60%, transparent);
         }
       `}</style>
       <div className='dsh-radar-root' style={s.root}>
@@ -908,7 +1098,7 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
             />
           </div>
 
-          <div style={s.listScrollArea}>
+          <div className='dsh-radar-scroll' style={s.listScrollArea}>
             {loadingLocal ? (
               <div style={{ padding: 24, textAlign: 'center', color: 'var(--dsh-text-muted, #a1a1aa)' }}>正在加载本地 Skills…</div>
             ) : filteredLocal.length === 0 ? (
@@ -1039,7 +1229,7 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
             </div>
           )}
 
-          <div style={s.listScrollArea}>
+          <div className='dsh-radar-scroll' style={s.listScrollArea}>
             {searchingRemote ? (
               <div
                 style={{
@@ -1072,7 +1262,14 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
                 {sortedRemote.map((item) => {
                   const installing = busyKey === `install:${item.id}`
                   return (
-                    <div key={item.id} style={s.card}>
+                    <div key={item.id} style={{ display: 'flex', flexDirection: 'column' }}>
+                      <div
+                        style={{
+                          ...s.card,
+                          borderBottomLeftRadius: installModal?.item.id === item.id ? 0 : 10,
+                          borderBottomRightRadius: installModal?.item.id === item.id ? 0 : 10,
+                        }}
+                      >
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <span style={{ fontWeight: 600, fontSize: 14 }}>{item.name}</span>
@@ -1176,7 +1373,7 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
                         </div>
                       )}
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
                       {item.updateAvailable && item.localName ? (
                         <button
                           type='button'
@@ -1196,13 +1393,235 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
                             gap: 6,
                           }}
                           disabled={installing || !item.githubSupported}
-                          onClick={() => void handleInstall(item)}
+                          onClick={() => {
+                            if (installModal?.item.id === item.id) {
+                              setInstallModal(null)
+                            } else {
+                              void openInstallModal(item)
+                            }
+                          }}
                         >
                           {installing && <Spinner size={12} />}
-                          <span>{installing ? '安装中…' : item.installed ? '重新安装' : '安装到本地'}</span>
+                          <span>
+                            {installing
+                              ? '安装中…'
+                              : installModal?.item.id === item.id
+                                ? '收起'
+                                : item.installed
+                                  ? '重新获取'
+                                  : '获取'}
+                          </span>
                         </button>
                       )}
                     </div>
+                  </div>
+                  {installModal?.item.id === item.id && (
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '0 0 10px 10px',
+                        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.2))',
+                        borderTop: 'none',
+                        backgroundColor: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.03))',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                        animation: 'dshRadarFadeIn 0.16s cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
+                    >
+                      {installModal.error && (
+                        <div
+                          style={{
+                            padding: '8px 12px',
+                            borderRadius: 8,
+                            fontSize: 12,
+                            backgroundColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent)',
+                            border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 35%, transparent)',
+                            color: 'var(--dsw-alias-state-error-primary, #dc2626)',
+                          }}
+                        >
+                          {installModal.error}
+                        </div>
+                      )}
+
+                      {installModal.loading ? (
+                        <div
+                          style={{
+                            padding: '18px 12px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8,
+                            color: 'var(--dsw-alias-label-secondary, #6b7280)',
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <Spinner size={16} />
+                          <span>正在扫描 {installModal.item.source} 内的 Skill…</span>
+                        </div>
+                      ) : installModal.skills.length > 0 && (
+                        <>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                              仓库内共 {installModal.skills.length} 个 Skill · 已选 {installModal.selected.size} 个
+                            </span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button
+                                type='button'
+                                data-variant={'secondary'}
+                                style={s.btn('secondary', false)}
+                                onClick={() => {
+                                  setInstallModal((prev) =>
+                                    prev ? { ...prev, selected: new Set(prev.skills.map((x) => x.skillId)) } : null,
+                                  )
+                                }}
+                              >
+                                全选
+                              </button>
+                              <button
+                                type='button'
+                                data-variant={'secondary'}
+                                style={s.btn('secondary', false)}
+                                onClick={() => {
+                                  setInstallModal((prev) => (prev ? { ...prev, selected: new Set() } : null))
+                                }}
+                              >
+                                清空
+                              </button>
+                            </div>
+                          </div>
+
+                          <div
+                            className='dsh-radar-scroll'
+                            style={{
+                              maxHeight: 280,
+                              overflowY: 'auto',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 6,
+                              paddingRight: 4,
+                            }}
+                          >
+                            {installModal.skills.map((sk) => {
+                              const checked = installModal.selected.has(sk.skillId)
+                              const isCurrent = sk.skillId === installModal.item.skillId
+                              return (
+                                <label
+                                  key={sk.skillId}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 10,
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    border: `1px solid ${
+                                      checked
+                                        ? 'var(--dsw-alias-label-primary, #18181b)'
+                                        : 'var(--dsw-alias-border-l2, rgba(128,128,128,0.2))'
+                                    }`,
+                                    backgroundColor: 'var(--dsw-alias-bg-layer-1, transparent)',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <input
+                                    type='checkbox'
+                                    checked={checked}
+                                    onChange={() => {
+                                      setInstallModal((prev) => {
+                                        if (!prev) return null
+                                        const next = new Set(prev.selected)
+                                        if (next.has(sk.skillId)) next.delete(sk.skillId)
+                                        else next.add(sk.skillId)
+                                        return { ...prev, selected: next }
+                                      })
+                                    }}
+                                    style={{ width: 15, height: 15, accentColor: 'var(--dsw-alias-label-primary, #18181b)', flexShrink: 0 }}
+                                  />
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                      <span style={{ fontWeight: 600, fontSize: 13 }}>{sk.skillId}</span>
+                                      {isCurrent && <span style={s.badge('blue')}>当前</span>}
+                                      {sk.installed && <span style={s.badge('green')}>已安装</span>}
+                                    </div>
+                                    {sk.description && (
+                                      <div
+                                        title={sk.description}
+                                        style={{
+                                          fontSize: 11.5,
+                                          color: 'var(--dsw-alias-label-secondary, #6b7280)',
+                                          lineHeight: 1.45,
+                                          display: '-webkit-box',
+                                          WebkitLineClamp: 2,
+                                          WebkitBoxOrient: 'vertical',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        {sk.description}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {sk.content && (
+                                    <button
+                                      type='button'
+                                      title='查看 SKILL.md'
+                                      aria-label={`查看 ${sk.skillId} 的 SKILL.md`}
+                                      data-variant={'secondary'}
+                                      style={{
+                                        ...s.btn('secondary', false),
+                                        padding: '5px 7px',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                      }}
+                                      onClick={(e) => {
+                                        e.preventDefault()
+                                        e.stopPropagation()
+                                        handleOpenPreviewDoc(
+                                          sk.skillId,
+                                          sk.content,
+                                          `${installModal.item.source} · ${sk.repoSubpath}`,
+                                          installModal.item.source,
+                                          sk.repoSubpath,
+                                        )
+                                      }}
+                                    >
+                                      <IconDoc14 />
+                                    </button>
+                                  )}
+                                </label>
+                              )
+                            })}
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 2 }}>
+                            <button
+                              type='button'
+                              data-variant={'secondary'}
+                              style={s.btn('secondary', false)}
+                              onClick={() => setInstallModal(null)}
+                            >
+                              取消
+                            </button>
+                            <button
+                              type='button'
+                              data-variant={'primary'}
+                              style={{
+                                ...s.btn('primary', installModal.selected.size === 0),
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                              }}
+                              disabled={installModal.selected.size === 0}
+                              onClick={() => void handleConfirmInstallModal()}
+                            >
+                              确认安装 ({installModal.selected.size})
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                   </div>
                 )
               })}
@@ -1212,6 +1631,214 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
         </div>
       )}
       </div>
+      {docModal && (
+        <div
+          role='dialog'
+          aria-modal='true'
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10000,
+            backgroundColor: 'rgba(0, 0, 0, 0.52)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setDocModal(null)}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 740,
+              maxHeight: '84vh',
+              display: 'flex',
+              flexDirection: 'column',
+              borderRadius: 12,
+              backgroundColor: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+              color: 'var(--dsw-alias-label-primary, #18181b)',
+              border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))',
+              boxShadow: '0 20px 56px rgba(0, 0, 0, 0.28)',
+              overflow: 'hidden',
+              animation: 'dshRadarFadeIn 0.16s cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                padding: '12px 16px',
+                borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.2))',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <span style={{ fontSize: 15, fontWeight: 600 }}>{docModal.title}</span>
+                {docModal.subtitle && (
+                  <span style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-secondary, #6b7280)', wordBreak: 'break-all' }}>
+                    {docModal.subtitle}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                {docModal.history && docModal.history.length > 0 && (
+                  <button
+                    type='button'
+                    data-variant={'secondary'}
+                    style={s.btn('secondary', false)}
+                    onClick={() => {
+                      setDocModal((prev) => {
+                        if (!prev || !prev.history || prev.history.length === 0) return prev
+                        const nextHistory = [...prev.history]
+                        const last = nextHistory.pop()!
+                        return {
+                          ...prev,
+                          currentFile: last.file,
+                          title: last.title,
+                          subtitle: last.subtitle,
+                          content: last.content,
+                          error: undefined,
+                          loading: false,
+                          history: nextHistory,
+                        }
+                      })
+                    }}
+                  >
+                    ← 返回
+                  </button>
+                )}
+                {!docModal.loading && !docModal.error && docModal.content && (
+                  <>
+                    <button
+                      type='button'
+                      data-variant={'secondary'}
+                      style={s.btn('secondary', false)}
+                      onClick={() => setDocModal((prev) => (prev ? { ...prev, raw: !prev.raw } : null))}
+                    >
+                      {docModal.raw ? '渲染视图' : '查看源码'}
+                    </button>
+                    <button
+                      type='button'
+                      data-variant={'secondary'}
+                      style={s.btn('secondary', false)}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(docModal.content).then(() => {
+                          setDocModal((prev) => (prev ? { ...prev, copied: true } : null))
+                          setTimeout(() => {
+                            setDocModal((prev) => (prev ? { ...prev, copied: false } : null))
+                          }, 1500)
+                        })
+                      }}
+                    >
+                      {docModal.copied ? '已复制' : '复制内容'}
+                    </button>
+                  </>
+                )}
+                <button
+                  type='button'
+                  onClick={() => setDocModal(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--dsw-alias-label-secondary, #6b7280)',
+                    cursor: 'pointer',
+                    fontSize: 18,
+                    lineHeight: 1,
+                    padding: 4,
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <div
+              className='dsh-radar-scroll'
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                padding: '14px 16px',
+              }}
+            >
+              {docModal.loading ? (
+                <div style={{ padding: '32px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                  <Spinner size={20} />
+                  <span>正在读取 SKILL.md…</span>
+                </div>
+              ) : docModal.error ? (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    backgroundColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent)',
+                    border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 35%, transparent)',
+                    color: 'var(--dsw-alias-state-error-primary, #dc2626)',
+                  }}
+                >
+                  {docModal.error}
+                </div>
+              ) : docModal.raw ? (
+                <pre
+                  style={{
+                    margin: 0,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                    fontSize: 12,
+                    lineHeight: 1.65,
+                    color: 'var(--dsw-alias-label-primary, inherit)',
+                    backgroundColor: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.05))',
+                    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.2))',
+                    borderRadius: 8,
+                    padding: '12px 14px',
+                  }}
+                >
+                  {docModal.content}
+                </pre>
+              ) : (
+                <MarkdownView
+                  content={docModal.content}
+                  onOpenRelativeLink={
+                    docModal.skillName
+                      ? (relPath) => {
+                          const clean = relPath.replace(/^\.\//, '').split('#')[0]
+                          const baseDir = docModal.currentFile?.includes('/')
+                            ? docModal.currentFile.slice(0, docModal.currentFile.lastIndexOf('/') + 1)
+                            : ''
+                          const resolved = `${baseDir}${clean}`
+                          void handleOpenLocalDoc(
+                            {
+                              name: docModal.skillName!,
+                              description: '',
+                              path: docModal.subtitle || '',
+                              enabled: true,
+                              origin: 'dsh',
+                              updateAvailable: false,
+                            },
+                            resolved,
+                            true,
+                          )
+                        }
+                      : undefined
+                  }
+                  resolveRelativeHref={
+                    docModal.repoSource
+                      ? (relPath) => {
+                          const clean = relPath.replace(/^\.\//, '')
+                          const prefix = docModal.repoSubpath && docModal.repoSubpath !== '.' ? `${docModal.repoSubpath}/` : ''
+                          return `https://github.com/${docModal.repoSource}/blob/HEAD/${prefix}${clean}`
+                        }
+                      : undefined
+                  }
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

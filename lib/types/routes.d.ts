@@ -7,6 +7,7 @@ export interface RadarRouteDeps {
     store: RadarStore;
     checker: UpdateChecker;
     getRegistrySkills: () => Promise<readonly SkillSummary[]>;
+    getRegistrySkillContent: (name: string) => Promise<string | undefined>;
     invalidateSkills: () => void;
 }
 export declare function makeRadarFetchRoutes(deps: RadarRouteDeps): ConnectionFetchRoute[];

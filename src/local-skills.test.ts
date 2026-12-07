@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { parseSkillFrontmatter } from './frontmatter.ts'
 import { listLocalSkills, toggleLocalSkill, trashLocalSkill } from './local-skills.ts'
 import { RadarStore } from './store.ts'
 
@@ -73,5 +74,33 @@ describe('RadarStore & local skills', () => {
     await trashLocalSkill(skillsRoot, 'demo-skill', store)
     items = await listLocalSkills(skillsRoot, store)
     expect(items).toHaveLength(0)
+  })
+
+  it('parses multiline YAML block scalar descriptions', () => {
+    const md = [
+      '---',
+      'name: academy-guide',
+      'description: >',
+      '  First line of description',
+      '  and second line.',
+      'license: MIT',
+      '---',
+    ].join('\n')
+    expect(parseSkillFrontmatter(md)).toEqual({
+      name: 'academy-guide',
+      description: 'First line of description and second line.',
+    })
+
+    const mdPipe = [
+      '---',
+      'name: claude-api',
+      'description: |-',
+      '  Build with Claude API.',
+      '---',
+    ].join('\n')
+    expect(parseSkillFrontmatter(mdPipe)).toEqual({
+      name: 'claude-api',
+      description: 'Build with Claude API.',
+    })
   })
 })

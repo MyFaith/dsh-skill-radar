@@ -1,6 +1,8 @@
+import { readFile } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
-import { cloneAndInstallSkill } from './git.ts'
+import { cloneAndInstallAllRepoSkills, cloneAndInstallSkill, inspectRepoSkills } from './git.ts'
 import { listLocalSkills, toggleLocalSkill, trashLocalSkill } from './local-skills.ts'
 import { API_ROOT, type RadarStatus, type TrackedSkillRecord } from './protocol.ts'
 import { searchSkillsSh } from './skills-sh.ts'
@@ -25,6 +27,7 @@ export interface RadarRouteDeps {
   store: RadarStore
   checker: UpdateChecker
   getRegistrySkills: () => Promise<readonly SkillSummary[]>
+  getRegistrySkillContent: (name: string) => Promise<string | undefined>
   invalidateSkills: () => void
 }
 
@@ -77,6 +80,43 @@ export function makeRadarFetchRoutes(deps: RadarRouteDeps): ConnectionFetchRoute
       return jsonResponse(200, { skills: items, skillsDir: deps.skillsRoot })
     }),
 
+    wrap('GET', `${API_ROOT}/skill-doc`, async (_req, url) => {
+      const name = (url.searchParams.get('name') ?? '').trim().replace(/[/\\]/g, '')
+      const relFile = (url.searchParams.get('file') ?? 'SKILL.md').trim().replace(/\\/g, '/')
+      if (!name) {
+        return jsonResponse(400, { error: 'Missing skill name' })
+      }
+      if (relFile.startsWith('/') || relFile.includes('..') || relFile.includes('\0')) {
+        return jsonResponse(400, { error: 'Invalid relative file path' })
+      }
+
+      const roots = [
+        join(deps.skillsRoot, name),
+        join(deps.skillsRoot, '.disabled', name),
+      ]
+      for (const rootDir of roots) {
+        const resolvedRoot = resolve(rootDir)
+        const target = resolve(resolvedRoot, relFile)
+        if (target !== resolvedRoot && !target.startsWith(resolvedRoot + sep)) {
+          continue
+        }
+        try {
+          const content = await readFile(target, 'utf8')
+          return jsonResponse(200, { name, file: relFile, content, path: target })
+        } catch {
+          // try next
+        }
+      }
+
+      if (relFile === 'SKILL.md') {
+        const fromRegistry = await deps.getRegistrySkillContent(name)
+        if (fromRegistry !== undefined) {
+          return jsonResponse(200, { name, file: relFile, content: fromRegistry })
+        }
+      }
+      return jsonResponse(404, { error: `${relFile} not found for "${name}"` })
+    }),
+
     wrap('GET', `${API_ROOT}/search`, async (_req, url) => {
       const q = url.searchParams.get('q') ?? 'skill'
       const limit = Number(url.searchParams.get('limit') ?? '24') || 24
@@ -115,6 +155,63 @@ export function makeRadarFetchRoutes(deps: RadarRouteDeps): ConnectionFetchRoute
       await deps.store.upsertTracked(record)
       deps.invalidateSkills()
       return jsonResponse(200, { ok: true, record, installedPath: installed.installedPath })
+    }),
+
+    wrap('POST', `${API_ROOT}/inspect-repo`, async (request) => {
+      const body = await readJsonBody<{ source?: string }>(request)
+      const source = typeof body.source === 'string' ? body.source.trim() : ''
+      if (!source) {
+        return jsonResponse(400, { error: 'Missing required field: source' })
+      }
+      const [previews, trackedList] = await Promise.all([
+        inspectRepoSkills(source),
+        deps.store.listTracked(),
+      ])
+      const installedIds = new Set(
+        trackedList.filter((r) => r.source === source).map((r) => r.skillId),
+      )
+      return jsonResponse(200, {
+        source,
+        skills: previews.map((p) => ({
+          ...p,
+          installed: installedIds.has(p.skillId),
+        })),
+      })
+    }),
+
+    wrap('POST', `${API_ROOT}/install-repo`, async (request) => {
+      const body = await readJsonBody<{ source?: string; skillIds?: string[] }>(request)
+      const source = typeof body.source === 'string' ? body.source.trim() : ''
+      if (!source) {
+        return jsonResponse(400, { error: 'Missing required field: source' })
+      }
+      const skillIds = Array.isArray(body.skillIds)
+        ? body.skillIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        : undefined
+
+      const installedList = await cloneAndInstallAllRepoSkills(source, deps.skillsRoot, skillIds)
+      const now = Date.now()
+      for (const item of installedList) {
+        const record: TrackedSkillRecord = {
+          skillId: item.skillId,
+          localName: item.localName,
+          source,
+          repoSubpath: item.repoSubpath,
+          commitSha: item.commitSha,
+          latestCommitSha: item.commitSha,
+          localHash: item.localHash,
+          installedAt: now,
+          lastCheckedAt: now,
+          updateAvailable: false,
+        }
+        await deps.store.upsertTracked(record)
+      }
+      deps.invalidateSkills()
+      return jsonResponse(200, {
+        ok: true,
+        count: installedList.length,
+        installed: installedList.map((i) => i.localName),
+      })
     }),
 
     wrap('POST', `${API_ROOT}/check-updates`, async () => {
