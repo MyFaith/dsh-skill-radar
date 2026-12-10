@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-radar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DSH plugin for managing local skills, searching and installing from skills.sh, and detecting skill updates with in-app reminders.",
   "type": "module",
   "engines": {

@@ -36,7 +36,7 @@ export async function searchSkillsSh(
         signal: controller.signal,
         headers: {
           accept: 'application/json',
-          'user-agent': 'dsh-skill-radar/0.1.0',
+          'user-agent': 'dsh-skill-radar/0.1.1',
         },
       })
     } catch (err) {
