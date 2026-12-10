@@ -50,11 +50,21 @@ export interface RemoteSkillItem {
     localName?: string;
     githubSupported: boolean;
 }
+export interface TrashedSkillItem {
+    id: string;
+    name: string;
+    description: string;
+    path: string;
+    trashedAt: number;
+    wasEnabled: boolean;
+    tracked?: TrackedSkillRecord;
+}
 export interface RadarStatus {
     totalLocal: number;
     enabledCount: number;
     trackedCount: number;
     updatesAvailableCount: number;
+    trashCount: number;
     lastGlobalCheckAt?: number;
     checking: boolean;
     skillsDir: string;

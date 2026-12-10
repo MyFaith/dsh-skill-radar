@@ -1,4 +1,4 @@
-import { type CheckUpdatesResult, type LocalSkillItem, type RadarStatus, type RemoteSkillItem } from '../protocol.ts';
+import { type CheckUpdatesResult, type LocalSkillItem, type RadarStatus, type RemoteSkillItem, type TrashedSkillItem } from '../protocol.ts';
 export declare class SkillRadarApi {
     getStatus(): Promise<RadarStatus>;
     getLocalSkills(): Promise<{
@@ -50,6 +50,21 @@ export declare class SkillRadarApi {
     }>;
     deleteSkill(name: string): Promise<{
         ok: boolean;
+    }>;
+    getTrash(): Promise<{
+        skills: TrashedSkillItem[];
+    }>;
+    restoreFromTrash(id: string): Promise<{
+        ok: boolean;
+        name: string;
+        enabled: boolean;
+    }>;
+    deleteFromTrash(id: string): Promise<{
+        ok: boolean;
+    }>;
+    emptyTrash(): Promise<{
+        ok: boolean;
+        count: number;
     }>;
 }
 //# sourceMappingURL=api.d.ts.map

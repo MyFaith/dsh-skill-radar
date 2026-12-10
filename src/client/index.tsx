@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import { ENTRY_ID, PACKAGE_NAME, type RadarConfig } from '../protocol.ts'
+import { ENTRY_ID, PACKAGE_NAME, type RadarConfig, type RadarStatus } from '../protocol.ts'
 import { SkillRadarApi } from './api.ts'
 import { IconSkillRadar16 } from './icons.tsx'
 import { en, zh, type RadarLocaleKey } from './locales.ts'
@@ -43,23 +43,32 @@ const NS = PACKAGE_NAME
 
 export const inject = ['slots', 'locale', 'connection', 'remote', 'configForms']
 
-function SidebarRadarIcon({ api }: { api: SkillRadarApi }) {
+function SidebarRadarIcon({
+  api,
+  subscribeStatus,
+}: {
+  api: SkillRadarApi
+  subscribeStatus: (listener: (st: RadarStatus) => void) => () => void
+}) {
   const [hasUpdates, setHasUpdates] = useState(false)
 
   useEffect(() => {
     let active = true
+    const applyStatus = (st: RadarStatus) => {
+      if (active) setHasUpdates(st.updatesAvailableCount > 0)
+    }
+    const unsubscribe = subscribeStatus(applyStatus)
     const poll = () => {
-      void api.getStatus().then((st) => {
-        if (active) setHasUpdates(st.updatesAvailableCount > 0)
-      }).catch(() => {})
+      void api.getStatus().then(applyStatus).catch(() => {})
     }
     poll()
     const timer = setInterval(poll, 60_000)
     return () => {
       active = false
+      unsubscribe()
       clearInterval(timer)
     }
-  }, [api])
+  }, [api, subscribeStatus])
 
   return <IconSkillRadar16 size={16} hasUpdates={hasUpdates} />
 }
@@ -68,6 +77,18 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-skill-radar: dictionaries')
   const t = ctx.locale.bind(NS)
   const api = new SkillRadarApi()
+  const statusListeners = new Set<(st: RadarStatus) => void>()
+  const subscribeStatus = (listener: (st: RadarStatus) => void) => {
+    statusListeners.add(listener)
+    return () => {
+      statusListeners.delete(listener)
+    }
+  }
+  const notifyStatus = (st: RadarStatus) => {
+    for (const listener of statusListeners) {
+      listener(st)
+    }
+  }
   const scope = ctx.configForms.get<RadarConfig>(ENTRY_ID)
   const settingsCard = new SkillRadarSettingsController(scope as unknown as ConstructorParameters<typeof SkillRadarSettingsController>[0])
 
@@ -89,7 +110,7 @@ export function apply(ctx: ClientContext): void {
       label: () => t('entry.label'),
       locale: NS,
       inject: () => ({}),
-    }, () => <SkillRadarPanel api={api} title={t('entry.label')} mode='settings' />)),
+    }, () => <SkillRadarPanel api={api} title={t('entry.label')} mode='settings' onStatusChange={notifyStatus} />)),
     'dsh-skill-radar: settings section',
   )
 
@@ -99,7 +120,7 @@ export function apply(ctx: ClientContext): void {
       key: ENTRY_ID,
       locale: NS,
       inject: () => ({}),
-    }, () => <SkillRadarPanel api={api} title={t('entry.label')} mode='sidebar' />)),
+    }, () => <SkillRadarPanel api={api} title={t('entry.label')} mode='sidebar' onStatusChange={notifyStatus} />)),
     'dsh-skill-radar: sidebar main panel',
   )
 
@@ -110,7 +131,7 @@ export function apply(ctx: ClientContext): void {
       order: 31,
       label: () => t('entry.label'),
       locale: NS,
-    }, () => <SidebarRadarIcon api={api} />)),
+    }, () => <SidebarRadarIcon api={api} subscribeStatus={subscribeStatus} />)),
     'dsh-skill-radar: sidebar entry',
   )
 

@@ -4,6 +4,7 @@ import {
   type LocalSkillItem,
   type RadarStatus,
   type RemoteSkillItem,
+  type TrashedSkillItem,
 } from '../protocol.ts'
 
 function resolveApiUrl(path: string): string {
@@ -107,6 +108,31 @@ export class SkillRadarApi {
     return requestJson<{ ok: boolean }>(`${API_ROOT}/delete`, {
       method: 'POST',
       body: JSON.stringify({ name }),
+    })
+  }
+
+  getTrash(): Promise<{ skills: TrashedSkillItem[] }> {
+    return requestJson<{ skills: TrashedSkillItem[] }>(`${API_ROOT}/trash`)
+  }
+
+  restoreFromTrash(id: string): Promise<{ ok: boolean; name: string; enabled: boolean }> {
+    return requestJson<{ ok: boolean; name: string; enabled: boolean }>(`${API_ROOT}/trash/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    })
+  }
+
+  deleteFromTrash(id: string): Promise<{ ok: boolean }> {
+    return requestJson<{ ok: boolean }>(`${API_ROOT}/trash/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    })
+  }
+
+  emptyTrash(): Promise<{ ok: boolean; count: number }> {
+    return requestJson<{ ok: boolean; count: number }>(`${API_ROOT}/trash/empty`, {
+      method: 'POST',
+      body: '{}',
     })
   }
 }

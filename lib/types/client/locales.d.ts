@@ -4,6 +4,7 @@ export declare const zh: {
     readonly 'nav.subtitle': "管理本地 Skills、搜索在线技能并自动检测更新";
     readonly 'tab.local': "已安装";
     readonly 'tab.discover': "市场";
+    readonly 'tab.trash': "回收站";
     readonly 'action.checkUpdates': "检测更新";
     readonly 'action.checking': "检测中…";
     readonly 'action.updateAll': "全部更新";
@@ -14,6 +15,9 @@ export declare const zh: {
     readonly 'action.enable': "启用";
     readonly 'action.disable': "停用";
     readonly 'action.delete': "移至回收站";
+    readonly 'action.restore': "恢复";
+    readonly 'action.emptyTrash': "清空回收站";
+    readonly 'action.deleteForever': "彻底删除";
     readonly 'banner.updatesAvailable': "发现 {count} 个 Skill 有新版本可用";
     readonly 'badge.update': "有更新";
     readonly 'config.title': "技能雷达设置";

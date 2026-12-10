@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { LocalSkillItem, RadarStatus, RemoteSkillItem } from '../protocol.ts'
+import type { LocalSkillItem, RadarStatus, RemoteSkillItem, TrashedSkillItem } from '../protocol.ts'
 import type { SkillRadarApi } from './api.ts'
 import { MarkdownView } from './MarkdownView.tsx'
 
@@ -11,7 +11,7 @@ export interface SkillRadarPanelProps {
   onStatusChange?: (status: RadarStatus) => void
 }
 
-type TabId = 'local' | 'discover'
+type TabId = 'local' | 'discover' | 'trash'
 type LocalFilter = 'all' | 'enabled' | 'updates'
 type RemoteSort = 'default' | 'installs-desc' | 'installs-asc' | 'name-asc'
 
@@ -387,6 +387,7 @@ const QUICK_STATE = {
   remoteSkills: [] as RemoteSkillItem[],
   hasSearched: false,
   localSkills: [] as LocalSkillItem[],
+  trashSkills: [] as TrashedSkillItem[],
   status: null as RadarStatus | null,
   loadedOnce: false,
 }
@@ -395,6 +396,7 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
   const [tab, setTabState] = useState<TabId>(QUICK_STATE.tab)
   const [status, setStatusState] = useState<RadarStatus | null>(QUICK_STATE.status)
   const [localSkills, setLocalSkillsState] = useState<LocalSkillItem[]>(QUICK_STATE.localSkills)
+  const [trashSkills, setTrashSkillsState] = useState<TrashedSkillItem[]>(QUICK_STATE.trashSkills)
   const [localQuery, setLocalQueryState] = useState(QUICK_STATE.localQuery)
   const [localFilter, setLocalFilterState] = useState<LocalFilter>(QUICK_STATE.localFilter)
   const [loadingLocal, setLoadingLocal] = useState(!QUICK_STATE.loadedOnce)
@@ -417,6 +419,10 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
     QUICK_STATE.localSkills = next
     QUICK_STATE.loadedOnce = true
     setLocalSkillsState(next)
+  }, [])
+  const setTrashSkills = useCallback((next: TrashedSkillItem[]) => {
+    QUICK_STATE.trashSkills = next
+    setTrashSkillsState(next)
   }, [])
   const setLocalQuery = useCallback((next: string) => {
     QUICK_STATE.localQuery = next
@@ -468,21 +474,24 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
     history?: Array<{ title: string; subtitle?: string; content: string; file?: string }>
   } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [confirmTrashDelete, setConfirmTrashDelete] = useState<string | null>(null)
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false)
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null)
 
   const refreshLocal = useCallback(async () => {
     if (!QUICK_STATE.loadedOnce) setLoadingLocal(true)
     try {
-      const [st, list] = await Promise.all([api.getStatus(), api.getLocalSkills()])
+      const [st, list, trash] = await Promise.all([api.getStatus(), api.getLocalSkills(), api.getTrash()])
       setStatus(st)
       setLocalSkills(list.skills)
+      setTrashSkills(trash.skills)
       onStatusChange?.(st)
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : String(err) })
     } finally {
       setLoadingLocal(false)
     }
-  }, [api, onStatusChange, setLocalSkills, setStatus])
+  }, [api, onStatusChange, setLocalSkills, setStatus, setTrashSkills])
 
   const runSearch = useCallback(async (q: string) => {
     const trimmed = q.trim()
@@ -620,9 +629,11 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
     try {
       await api.updateSkill(localName)
       await refreshLocal()
-      if (tab === 'discover') {
-        await runSearch(remoteQuery)
-      }
+      setRemoteSkills(
+        QUICK_STATE.remoteSkills.map((sk) =>
+          sk.localName === localName ? { ...sk, installed: true, updateAvailable: false } : sk,
+        ),
+      )
       setNotice({ type: 'info', text: `已更新 ${localName} 到最新版本` })
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : String(err) })
@@ -703,7 +714,14 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
       clearInterval(timer)
       setInstallProgress({ id: item.id, percent: 100, stage: '安装完成' })
       await refreshLocal()
-      await runSearch(remoteQuery)
+      const installedIdSet = new Set(skillIds)
+      setRemoteSkills(
+        QUICK_STATE.remoteSkills.map((sk) =>
+          sk.source === item.source && installedIdSet.has(sk.skillId)
+            ? { ...sk, installed: true, updateAvailable: false, localName: sk.localName ?? sk.skillId }
+            : sk,
+        ),
+      )
       setNotice({
         type: 'info',
         text: `已安装 ${res.count} 个 Skill：${res.installed.join('、')}`,
@@ -746,6 +764,58 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
       await api.deleteSkill(name)
       await refreshLocal()
       setNotice({ type: 'info', text: `已将 ${name} 移至 ~/.dsh/skills/.trash` })
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleRestoreFromTrash = async (item: TrashedSkillItem) => {
+    setBusyKey(`restore:${item.id}`)
+    setNotice(null)
+    try {
+      const res = await api.restoreFromTrash(item.id)
+      await refreshLocal()
+      setNotice({ type: 'info', text: `已恢复 Skill "${res.name}"` })
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleDeleteFromTrash = async (item: TrashedSkillItem) => {
+    if (confirmTrashDelete !== item.id) {
+      setConfirmTrashDelete(item.id)
+      return
+    }
+    setConfirmTrashDelete(null)
+    setBusyKey(`trash-delete:${item.id}`)
+    setNotice(null)
+    try {
+      await api.deleteFromTrash(item.id)
+      await refreshLocal()
+      setNotice({ type: 'info', text: `已彻底删除 ${item.name}` })
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleEmptyTrash = async () => {
+    if (!confirmEmptyTrash) {
+      setConfirmEmptyTrash(true)
+      return
+    }
+    setConfirmEmptyTrash(false)
+    setBusyKey('empty-trash')
+    setNotice(null)
+    try {
+      const res = await api.emptyTrash()
+      await refreshLocal()
+      setNotice({ type: 'info', text: `已清空回收站（共清除 ${res.count} 个 Skill）` })
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : String(err) })
     } finally {
@@ -1063,6 +1133,7 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
           options={[
             { id: 'local', label: '已安装', count: localSkills.length },
             { id: 'discover', label: '市场' },
+            { id: 'trash', label: '回收站', count: status?.trashCount ?? trashSkills.length },
           ]}
         />
       </div>
@@ -1164,7 +1235,7 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
             )}
           </div>
         </div>
-      ) : (
+      ) : tab === 'discover' ? (
         <div
           key='tab-discover'
           style={{
@@ -1625,6 +1696,119 @@ export function SkillRadarPanel({ api, title = '技能雷达', showBanner = true
                   </div>
                 )
               })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          key='tab-trash'
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            flex: 1,
+            minHeight: 0,
+            animation: 'dshRadarFadeIn 0.18s cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexShrink: 0 }}>
+            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+              已删除的 Skill 暂存在 {status?.skillsDir ? `${status.skillsDir}/.trash` : '~/.dsh/skills/.trash'}，可恢复或彻底清除
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {confirmEmptyTrash && (
+                <button
+                  type='button'
+                  data-variant={'secondary'}
+                  style={s.btn('secondary', false)}
+                  onClick={() => setConfirmEmptyTrash(false)}
+                >
+                  取消
+                </button>
+              )}
+              <button
+                type='button'
+                data-variant={'danger'}
+                style={s.btn('danger', trashSkills.length === 0 || busyKey === 'empty-trash')}
+                disabled={trashSkills.length === 0 || busyKey === 'empty-trash'}
+                onClick={() => void handleEmptyTrash()}
+              >
+                {busyKey === 'empty-trash'
+                  ? '清空中…'
+                  : confirmEmptyTrash
+                    ? '确认清空?'
+                    : '清空回收站'}
+              </button>
+            </div>
+          </div>
+
+          <div className='dsh-radar-scroll' style={s.listScrollArea}>
+            {loadingLocal ? (
+              <div style={{ padding: 24, textAlign: 'center', color: 'var(--dsh-text-muted, #a1a1aa)' }}>正在加载回收站…</div>
+            ) : trashSkills.length === 0 ? (
+              <div style={{ padding: 32, textAlign: 'center', color: 'var(--dsw-alias-label-secondary, #6b7280)', fontSize: 13 }}>
+                回收站为空
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {trashSkills.map((item) => (
+                  <div key={item.id} style={s.card}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600, fontSize: 14 }}>{item.name}</span>
+                        <span style={s.badge(item.wasEnabled ? 'green' : 'muted')}>
+                          {item.wasEnabled ? '原状态: 已启用' : '原状态: 已停用'}
+                        </span>
+                        {item.tracked && (
+                          <span style={s.badge('muted')}>{item.tracked.source}</span>
+                        )}
+                        <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                          删除于 {formatRelativeTime(item.trashedAt)}
+                        </span>
+                      </div>
+                      {item.description && (
+                        <div
+                          title={item.description}
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--dsw-alias-label-secondary, #6b7280)',
+                            lineHeight: 1.45,
+                            display: '-webkit-box',
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          {item.description}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #71717a)' }}>
+                        {item.path}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+                      <button
+                        type='button'
+                        data-variant={'secondary'}
+                        style={s.btn('secondary', busyKey === `restore:${item.id}`)}
+                        disabled={busyKey === `restore:${item.id}`}
+                        onClick={() => void handleRestoreFromTrash(item)}
+                      >
+                        {busyKey === `restore:${item.id}` ? '恢复中…' : '恢复'}
+                      </button>
+                      <button
+                        type='button'
+                        data-variant={'danger'}
+                        style={s.btn('danger', busyKey === `trash-delete:${item.id}`)}
+                        disabled={busyKey === `trash-delete:${item.id}`}
+                        onClick={() => void handleDeleteFromTrash(item)}
+                      >
+                        {confirmTrashDelete === item.id ? '确认删除?' : '彻底删除'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>

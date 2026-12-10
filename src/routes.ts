@@ -3,7 +3,15 @@ import { join, resolve, sep } from 'node:path'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import { cloneAndInstallAllRepoSkills, cloneAndInstallSkill, inspectRepoSkills } from './git.ts'
-import { listLocalSkills, toggleLocalSkill, trashLocalSkill } from './local-skills.ts'
+import {
+  deleteTrashedSkill,
+  emptyTrash,
+  listLocalSkills,
+  listTrashedSkills,
+  restoreTrashedSkill,
+  toggleLocalSkill,
+  trashLocalSkill,
+} from './local-skills.ts'
 import { API_ROOT, type RadarStatus, type TrackedSkillRecord } from './protocol.ts'
 import { searchSkillsSh } from './skills-sh.ts'
 import type { RadarStore } from './store.ts'
@@ -56,9 +64,10 @@ export function makeRadarFetchRoutes(deps: RadarRouteDeps): ConnectionFetchRoute
 
   return [
     wrap('GET', `${API_ROOT}/status`, async () => {
-      const [registrySkills, state] = await Promise.all([
+      const [registrySkills, state, trashed] = await Promise.all([
         deps.getRegistrySkills(),
         deps.store.getState(),
+        listTrashedSkills(deps.skillsRoot),
       ])
       const local = await listLocalSkills(deps.skillsRoot, deps.store, registrySkills)
       const trackedList = Object.values(state.tracked)
@@ -67,6 +76,7 @@ export function makeRadarFetchRoutes(deps: RadarRouteDeps): ConnectionFetchRoute
         enabledCount: local.filter((s) => s.enabled).length,
         trackedCount: trackedList.length,
         updatesAvailableCount: local.filter((s) => s.updateAvailable).length,
+        trashCount: trashed.length,
         lastGlobalCheckAt: state.lastGlobalCheckAt,
         checking: deps.checker.isChecking(),
         skillsDir: deps.skillsRoot,
@@ -255,6 +265,37 @@ export function makeRadarFetchRoutes(deps: RadarRouteDeps): ConnectionFetchRoute
       await trashLocalSkill(deps.skillsRoot, name, deps.store)
       deps.invalidateSkills()
       return jsonResponse(200, { ok: true })
+    }),
+
+    wrap('GET', `${API_ROOT}/trash`, async () => {
+      const skills = await listTrashedSkills(deps.skillsRoot)
+      return jsonResponse(200, { skills })
+    }),
+
+    wrap('POST', `${API_ROOT}/trash/restore`, async (request) => {
+      const body = await readJsonBody<{ id?: string }>(request)
+      const id = typeof body.id === 'string' ? body.id.trim() : ''
+      if (!id) {
+        return jsonResponse(400, { error: 'Missing id' })
+      }
+      const result = await restoreTrashedSkill(deps.skillsRoot, id, deps.store)
+      deps.invalidateSkills()
+      return jsonResponse(200, { ok: true, ...result })
+    }),
+
+    wrap('POST', `${API_ROOT}/trash/delete`, async (request) => {
+      const body = await readJsonBody<{ id?: string }>(request)
+      const id = typeof body.id === 'string' ? body.id.trim() : ''
+      if (!id) {
+        return jsonResponse(400, { error: 'Missing id' })
+      }
+      await deleteTrashedSkill(deps.skillsRoot, id)
+      return jsonResponse(200, { ok: true })
+    }),
+
+    wrap('POST', `${API_ROOT}/trash/empty`, async () => {
+      const result = await emptyTrash(deps.skillsRoot)
+      return jsonResponse(200, { ok: true, ...result })
     }),
   ]
 }
